@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a KT Smart WiFi plug",
+        "menu_options": {
+          "search": "Plug is already in the Wi-Fi",
+          "pair": "Pair a new plug"
+        }
+      },
+      "search": {
+        "title": "Add a KT Smart WiFi plug",
+        "description": "The plug must already be connected to your Wi-Fi. Leave the address empty to search the network.",
+        "data": {
+          "host": "IP address"
+        },
+        "data_description": {
+          "host": "Only needed if the search does not find the plug."
+        }
+      },
+      "pick": {
+        "title": "Select plug",
+        "description": "More than one plug was found.",
+        "data": {
+          "mac": "Plug"
+        }
+      },
+      "pair": {
+        "title": "Pair a new plug",
+        "description": "Put the plug into pairing mode (its light blinks quickly). Home Assistant then sends it the Wi-Fi credentials. While this runs, someone nearby who records the radio traffic could read the password. A separate IoT network is a good choice.",
+        "data": {
+          "ssid": "Wi-Fi name (SSID)",
+          "password": "Wi-Fi password",
+          "bssid": "Router address (BSSID)"
+        },
+        "data_description": {
+          "ssid": "Must be a 2.4 GHz network.",
+          "password": "It is not stored in Home Assistant. Leave empty for an open network.",
+          "bssid": "Optional. MAC address of the 2.4 GHz access point, may help if pairing fails."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This plug is already set up.",
+      "cannot_connect": "The plug was found but its status could not be read.",
+      "unsupported_device": "The device found is not a plug and is not supported."
+    },
+    "error": {
+      "no_devices_found": "No plug answered. Check that it is connected to the same network.",
+      "search_failed": "The search could not be started. Check whether another program uses UDP port 28530.",
+      "invalid_ssid": "The Wi-Fi name must be 1 to 32 bytes long.",
+      "invalid_password": "The Wi-Fi password must be 8 to 63 characters long.",
+      "invalid_bssid": "Enter the address like 0A:1B:2C:3D:4E:5F.",
+      "pairing_timeout": "No plug has confirmed the credentials. Check the pairing mode, the password and that the network uses 2.4 GHz.",
+      "pairing_failed": "The plug could not be paired, or it joined the Wi-Fi but does not answer. In the second case, use the search."
+    },
+    "progress": {
+      "pairing": "Sending the Wi-Fi credentials. This can take over a minute."
+    }
+  },
+  "exceptions": {
+    "switch_failed": {
+      "message": "The plug could not be switched: {error}"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_timers": {
+        "name": "Active timers in the plug"
+      }
+    }
+  },
+  "services": {
+    "turn_on_for": {
+      "name": "Turn on for a time",
+      "description": "Turns the plug on. The plug turns itself off after the duration, even if Home Assistant or the Wi-Fi fails in the meantime.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "How long the plug stays on, at most 18 hours and 12 minutes."
+        }
+      }
+    }
+  }
+}

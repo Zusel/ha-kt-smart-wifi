@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 6am on monday"],
+  "ignorePaths": ["reverse/**"],
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Merge small updates once CI has passed",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "New Python versions must match the Home Assistant release under test",
+      "matchPackageNames": ["python"],
+      "matchManagers": ["dockerfile"],
+      "automerge": false
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "KT-Smart-WiFi-Steckdose hinzufügen",
+        "menu_options": {
+          "search": "Steckdose ist schon im WLAN",
+          "pair": "Neue Steckdose koppeln"
+        }
+      },
+      "search": {
+        "title": "KT-Smart-WiFi-Steckdose hinzufügen",
+        "description": "Die Steckdose muss bereits mit deinem WLAN verbunden sein. Lass die Adresse leer, um das Netzwerk zu durchsuchen.",
+        "data": {
+          "host": "IP-Adresse"
+        },
+        "data_description": {
+          "host": "Nur nötig, wenn die Suche die Steckdose nicht findet."
+        }
+      },
+      "pick": {
+        "title": "Steckdose auswählen",
+        "description": "Es wurden mehrere Steckdosen gefunden.",
+        "data": {
+          "mac": "Steckdose"
+        }
+      },
+      "pair": {
+        "title": "Neue Steckdose koppeln",
+        "description": "Versetze die Steckdose in den Pairing-Modus (Licht blinkt schnell). Home Assistant schickt ihr dann die WLAN-Zugangsdaten. Wer dabei in der Nähe den Funkverkehr mitschneidet, könnte das Passwort auslesen. Ein getrenntes IoT-Netz ist deshalb sinnvoll.",
+        "data": {
+          "ssid": "WLAN-Name (SSID)",
+          "password": "WLAN-Passwort",
+          "bssid": "Router-Adresse (BSSID)"
+        },
+        "data_description": {
+          "ssid": "Es muss ein 2,4-GHz-Netz sein.",
+          "password": "Es wird nicht in Home Assistant gespeichert. Bei einem offenen Netz leer lassen.",
+          "bssid": "Optional. MAC-Adresse des 2,4-GHz-Zugangspunkts, kann helfen, wenn die Kopplung nicht klappt."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Diese Steckdose ist bereits eingerichtet.",
+      "cannot_connect": "Die Steckdose wurde gefunden, ihr Status ließ sich aber nicht lesen.",
+      "unsupported_device": "Das gefundene Gerät ist keine Steckdose und wird nicht unterstützt."
+    },
+    "error": {
+      "no_devices_found": "Keine Steckdose hat geantwortet. Prüfe, ob sie im selben Netzwerk ist.",
+      "search_failed": "Die Suche konnte nicht gestartet werden. Prüfe, ob ein anderes Programm den UDP-Port 28530 benutzt.",
+      "invalid_ssid": "Der WLAN-Name muss 1 bis 32 Byte lang sein.",
+      "invalid_password": "Das WLAN-Passwort muss 8 bis 63 Zeichen lang sein.",
+      "invalid_bssid": "Gib die Adresse so ein: 0A:1B:2C:3D:4E:5F.",
+      "pairing_timeout": "Keine Steckdose hat die Zugangsdaten bestätigt. Prüfe den Pairing-Modus, das Passwort und ob das Netz 2,4 GHz benutzt.",
+      "pairing_failed": "Die Steckdose ließ sich nicht koppeln, oder sie ist im WLAN und antwortet nicht. Im zweiten Fall nimm die Suche."
+    },
+    "progress": {
+      "pairing": "Die WLAN-Zugangsdaten werden gesendet. Das kann über eine Minute dauern."
+    }
+  },
+  "exceptions": {
+    "switch_failed": {
+      "message": "Die Steckdose konnte nicht geschaltet werden: {error}"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_timers": {
+        "name": "Aktive Timer in der Steckdose"
+      }
+    }
+  },
+  "services": {
+    "turn_on_for": {
+      "name": "Für eine Zeit einschalten",
+      "description": "Schaltet die Steckdose ein. Sie schaltet sich nach der Dauer selbst aus, auch wenn Home Assistant oder das WLAN zwischendurch ausfällt.",
+      "fields": {
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange die Steckdose an bleibt, höchstens 18 Stunden und 12 Minuten."
+        }
+      }
+    }
+  }
+}

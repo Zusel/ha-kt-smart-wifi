@@ -1,0 +1,17 @@
+# Zugangsdaten
+.env
+secrets.yaml
+
+# Herstellercode und Werkzeuge
+reverse/apk/
+reverse/out/
+reverse/tools/
+reverse/pages/
+reverse/jadx.log
+
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+/Gemini_Generated_Image_*
+/CLAUDE.md

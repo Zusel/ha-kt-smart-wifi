@@ -1,0 +1,11 @@
+turn_on_for:
+  target:
+    entity:
+      integration: kt_smart_wifi
+      domain: switch
+  fields:
+    duration:
+      required: true
+      example: "00:30:00"
+      selector:
+        duration:

@@ -1,0 +1,216 @@
+"""Tests inside Home Assistant."""
+
+import asyncio
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+import voluptuous as vol
+
+from custom_components.kt_smart_wifi import client, config_flow, coordinator, esptouch
+from custom_components.kt_smart_wifi.const import DOMAIN
+
+from .conftest import DEVICE_KEY, MAC, FakePlug
+
+ENTITY = "switch.testdose"
+
+
+async def start_flow(hass: HomeAssistant, data: dict | None = None):
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert flow["type"] == "menu"
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": "search"}
+    )
+    assert flow["type"] == "form"
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], data or {})
+    await hass.async_block_till_done()
+    return result
+
+
+async def poll(hass: HomeAssistant, seconds: int = 11) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_setup_switch_unload(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    result = await start_flow(hass)
+    assert result["type"] == "create_entry"
+    assert result["title"] == "Testdose"
+    assert hass.states.get(ENTITY).state == "off"
+
+    for service, state in (("turn_on", "on"), ("turn_off", "off")):
+        await hass.services.async_call("switch", service, {"entity_id": ENTITY}, blocking=True)
+        assert hass.states.get(ENTITY).state == state
+        assert integration_plug.on is (state == "on")
+
+    integration_plug.on = True  # button on the plug
+    await poll(hass)
+    assert hass.states.get(ENTITY).state == "on"
+
+    entry = result["result"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_switch_error_keeps_state(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    await start_flow(hass)
+    integration_plug.result = 1
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("switch", "turn_on", {"entity_id": ENTITY}, blocking=True)
+    assert hass.states.get(ENTITY).state == "off"
+
+
+async def test_address_change(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    result = await start_flow(hass)
+    kt = result["result"].runtime_data.client
+    kt.device = client.replace(kt.device, host="127.0.0.1", key="0123456789abcdef")
+    await poll(hass)
+    assert hass.states.get(ENTITY).state == "off"
+    assert kt.device.key == DEVICE_KEY
+
+
+async def test_offline_and_back(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    await start_flow(hass)
+    with patch.object(client.KTClient, "async_get_state", side_effect=client.KTError("x")):
+        await poll(hass)
+        assert hass.states.get(ENTITY).state == "unavailable"
+    await poll(hass, 30)
+    assert hass.states.get(ENTITY).state == "off"
+
+
+async def test_flow_errors(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    with patch.object(config_flow, "async_search", AsyncMock(side_effect=client.KTError("x"))):
+        assert (await start_flow(hass))["errors"] == {"base": "search_failed"}
+    with patch.object(config_flow, "async_search", AsyncMock(return_value=[])):
+        result = await start_flow(hass)
+    assert result["errors"] == {"base": "no_devices_found"}
+    # The same flow can be completed after an error.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"host": "127.0.0.1"}
+    )
+    assert result["type"] == "create_entry"
+    assert (await start_flow(hass))["reason"] == "already_configured"
+
+
+async def test_flow_unsupported(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    integration_plug.device_type = 18
+    assert (await start_flow(hass))["reason"] == "unsupported_device"
+
+
+async def test_broadcast_targets(hass: HomeAssistant) -> None:
+    assert await coordinator.async_broadcast_targets(hass)
+
+
+async def start_pairing(hass: HomeAssistant, **data: str):
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"next_step_id": "pair"})
+    data = {"ssid": "TestNetz", "password": "geheim-123"} | data
+    return await hass.config_entries.flow.async_configure(flow["flow_id"], data)
+
+
+async def finish_pairing(hass: HomeAssistant, result):
+    assert result["type"] == "progress"
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    await hass.async_block_till_done()
+    return result
+
+
+async def test_pairing(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    pair = AsyncMock(return_value=esptouch.PairingResult(MAC, "127.0.0.1"))
+    with patch.object(config_flow, "async_pair", pair):
+        result = await finish_pairing(hass, await start_pairing(hass, bssid="0a:1b:2c:3d:4e:5f"))
+    assert result["type"] == "create_entry"
+    assert pair.await_args.args[:2] == ("TestNetz", "geheim-123")
+    assert pair.await_args.kwargs == {"bssid": bytes.fromhex("0A1B2C3D4E5F")}
+    assert "geheim-123" not in str(result["data"])
+    assert hass.states.get(ENTITY).state == "off"
+
+
+async def test_pairing_errors(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    result = await start_pairing(hass, password="kurz", bssid="xx", ssid="ä" * 17)
+    assert result["errors"] == {
+        "ssid": "invalid_ssid",
+        "password": "invalid_password",
+        "bssid": "invalid_bssid",
+    }
+    for error, key in (
+        (esptouch.PairingTimeout("x"), "pairing_timeout"),
+        (client.KTError("x"), "pairing_failed"),
+    ):
+        with patch.object(config_flow, "async_pair", AsyncMock(side_effect=error)):
+            result = await finish_pairing(hass, await start_pairing(hass))
+        assert result["step_id"] == "pair"
+        assert result["errors"] == {"base": key}
+
+
+async def test_closing_dialog_stops_pairing(
+    hass: HomeAssistant, integration_plug: FakePlug
+) -> None:
+    stopped = asyncio.Event()
+
+    async def pair(*args, **kwargs):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+
+    with patch.object(config_flow, "async_pair", pair):
+        result = await start_pairing(hass)
+        await asyncio.sleep(0.05)
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        async with asyncio.timeout(2):
+            await stopped.wait()
+
+
+async def test_firmware_and_timers(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    entry = (await start_flow(hass))["result"]
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.sw_version == "1.1.6"
+    sensor = "sensor.testdose_active_timers_in_the_plug"
+    assert hass.states.get(sensor).state == "1"  # the second timer is disabled
+
+    integration_plug.fail = {1294}
+    entry.runtime_data._next_timer_read = 0
+    await poll(hass)
+    assert hass.states.get(sensor).state == "unavailable"
+    assert hass.states.get(ENTITY).state == "off"
+
+
+async def turn_on_for(hass: HomeAssistant, duration) -> None:
+    await hass.services.async_call(
+        DOMAIN, "turn_on_for", {"entity_id": ENTITY, "duration": duration}, blocking=True
+    )
+
+
+async def test_turn_on_for(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    await start_flow(hass)
+    await turn_on_for(hass, {"minutes": 30})
+    assert integration_plug.on
+    assert hass.states.get(ENTITY).state == "on"
+    assert integration_plug.countdown == bytes.fromhex("0107080000000000")
+
+    await turn_on_for(hass, "00:01:00")  # replaces the first one
+    assert integration_plug.countdown == bytes.fromhex("01003c0000000000")
+
+    # A normal "turn on" means on until further notice.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": ENTITY}, blocking=True)
+    assert integration_plug.countdown == bytes(8)
+    assert integration_plug.on
+
+
+async def test_turn_on_for_errors(hass: HomeAssistant, integration_plug: FakePlug) -> None:
+    await start_flow(hass)
+    for duration in ({"seconds": 0}, {"hours": 19}):
+        with pytest.raises(vol.Invalid):
+            await turn_on_for(hass, duration)
+    integration_plug.fail = {1299}
+    with pytest.raises(HomeAssistantError):
+        await turn_on_for(hass, {"minutes": 1})
+    assert not integration_plug.on

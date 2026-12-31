@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "active_timers": {
+        "default": "mdi:timer-cog-outline"
+      }
+    }
+  },
+  "services": {
+    "turn_on_for": {
+      "service": "mdi:timer-play-outline"
+    }
+  }
+}

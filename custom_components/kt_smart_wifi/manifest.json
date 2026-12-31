@@ -1,0 +1,17 @@
+{
+  "domain": "kt_smart_wifi",
+  "name": "KT Smart WiFi",
+  "codeowners": [
+    "@Zusel"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "network"
+  ],
+  "documentation": "https://github.com/Zusel/ha-kt-smart-wifi",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Zusel/ha-kt-smart-wifi/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}
