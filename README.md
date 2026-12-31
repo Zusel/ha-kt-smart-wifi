@@ -20,6 +20,7 @@ Sie spricht direkt über das lokale Netz mit der Steckdose, ohne Cloud und ohne 
 - Sensor für die Zahl der aktiven Timer, die in der Steckdose gespeichert sind
 - Aktion **Für eine Zeit einschalten** (`kt_smart_wifi.turn_on_for`): Die Steckdose schaltet sich selbst wieder
   aus, auch wenn Home Assistant oder das WLAN zwischendurch ausfällt
+- Auf Wunsch Sofortmeldungen ohne Hersteller-Cloud (siehe unten)
 
 ```yaml
 action: kt_smart_wifi.turn_on_for
@@ -62,6 +63,20 @@ Home-Assistant-Konfiguration kopieren und Home Assistant neu starten.
 Home Assistant muss im selben Netz sein wie die Steckdose, darf aber per Kabel angeschlossen sein.
 Die Kopplung benutzt die UDP-Ports 7001 und 18266, die Suche UDP 28530, das Schalten TCP 28536. Läuft Home Assistant in Docker,
 braucht der Container `network_mode: host`, denn die Steckdose antwortet auf einen festen Port.
+
+## Sofortmeldungen, ohne Hersteller-Cloud
+
+Unter **Einstellungen → Geräte & Dienste → KT Smart WiFi → Konfigurieren** lässt sich einstellen, dass sich die
+Steckdose bei Home Assistant statt beim Hersteller meldet. Home Assistant zeigt Änderungen dann sofort, auch vom
+Knopf am Gerät. Die Abfrage alle 10 Sekunden läuft als Absicherung weiter.
+
+- Die KT-App erreicht die Steckdose dann nicht mehr von unterwegs.
+- Home Assistant braucht eine feste IP-Adresse und den freien TCP-Port 27531.
+- **Jede Umstellung startet die Steckdose neu.** Der Strom ist einige Sekunden weg. War sie an, schaltet Home
+  Assistant sie danach wieder ein. Läuft gerade „Für eine Zeit einschalten“, wird die Umstellung verschoben.
+- Nach dem Einschalten kann es etwa eine Minute dauern, bis sich die Steckdose meldet.
+- Beim Ausschalten der Option oder Löschen des Eintrags wird der Hersteller-Server wieder eingetragen. Dafür muss
+  die Steckdose erreichbar sein. Andere Geräte im Netz könnten den Server ebenfalls ändern.
 
 ## Fehlersuche
 

@@ -14,10 +14,10 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 import voluptuous as vol
 
-from custom_components.kt_smart_wifi import client, config_flow, coordinator, esptouch
+from custom_components.kt_smart_wifi import client, config_flow, coordinator, esptouch, push
 from custom_components.kt_smart_wifi.const import DOMAIN
 
-from .conftest import DEVICE_KEY, MAC, FakePlug
+from .conftest import DEVICE_KEY, MAC, CloudConnection, FakePlug
 
 ENTITY = "switch.testdose"
 
@@ -221,3 +221,101 @@ async def test_action_without_plug(hass: HomeAssistant) -> None:
     """The action exists even if no plug is set up."""
     assert await async_setup_component(hass, DOMAIN, {})
     assert hass.services.has_service(DOMAIN, "turn_on_for")
+
+
+@pytest.fixture
+def local_push():
+    """Use a free port and the local address."""
+    with (
+        patch.object(client, "RESTART_POLL", 0.01),
+        patch.object(push, "SERVER_PORT", 0),
+        patch.object(
+            coordinator.network, "async_get_source_ip", AsyncMock(return_value="127.0.0.1")
+        ),
+    ):
+        yield
+
+
+async def set_push(hass: HomeAssistant, entry, enabled: bool) -> None:
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], {"push": enabled})
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_push(hass: HomeAssistant, integration_plug: FakePlug, local_push: None) -> None:
+    entry = (await start_flow(hass))["result"]
+    assert 1042 not in integration_plug.commands  # off by default
+
+    await set_push(hass, entry, True)
+    host, port = integration_plug.server
+    assert host == "127.0.0.1"
+    cloud = await CloudConnection().open(port)
+    assert await cloud.request(1) == bytes([127, 0, 0, 1]) + port.to_bytes(2, "big")
+    assert (await cloud.request(2))[0] == 16
+    assert (await cloud.request(3))[:2] == bytes([0, 30])
+    assert await cloud.request(4, b"\x01\x01\x06\x00") == b""
+    for on in (True, False):
+        integration_plug.on = on
+        assert await cloud.request(8, bytes([on])) == b""
+        await asyncio.sleep(0.05)
+        assert hass.states.get(ENTITY).state == ("on" if on else "off")  # without a poll
+
+    stranger = await CloudConnection().open(port)
+    with pytest.raises(asyncio.IncompleteReadError):
+        await stranger.request(8, b"\x01", mac="010203040506")
+    assert hass.states.get(ENTITY).state == "off"
+
+    # An address change of Home Assistant is corrected, but not too often.
+    integration_plug.server = ("10.0.0.1", port)
+    entry.runtime_data._next_timer_read = 0
+    await poll(hass)
+    assert integration_plug.server[0] == "10.0.0.1"
+    entry.runtime_data._next_timer_read = entry.runtime_data._next_server_change = 0
+    await poll(hass)
+    assert integration_plug.server == ("127.0.0.1", port)
+
+    await set_push(hass, entry, False)
+    assert integration_plug.server == ("iot.kangtai.com.cn", 27531)
+    with pytest.raises(OSError):
+        await CloudConnection().open(port)
+
+
+async def test_push_removed(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None
+) -> None:
+    entry = (await start_flow(hass))["result"]
+    await set_push(hass, entry, True)
+    assert integration_plug.server[0] == "127.0.0.1"
+    with patch("custom_components.kt_smart_wifi.create_client", coordinator.create_client):
+        await hass.config_entries.async_remove(entry.entry_id)
+    assert integration_plug.server == ("iot.kangtai.com.cn", 27531)
+
+
+async def test_push_port_taken(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None
+) -> None:
+    entry = (await start_flow(hass))["result"]
+    with patch.object(push.asyncio, "start_server", AsyncMock(side_effect=OSError("in use"))):
+        await set_push(hass, entry, True)
+    assert integration_plug.server == ("iot.kangtai.com.cn", 27531)  # not redirected
+    assert hass.states.get(ENTITY).state == "off"
+
+
+async def test_push_keeps_plug_on(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None
+) -> None:
+    """Changing the server restarts the plug, which switches it off."""
+    entry = (await start_flow(hass))["result"]
+    await turn_on_for(hass, {"minutes": 5})
+    await set_push(hass, entry, True)
+    assert integration_plug.on  # postponed because of the countdown
+    assert 1042 not in integration_plug.commands
+
+    integration_plug.countdown = bytes(8)
+    entry.runtime_data._next_timer_read = 0
+    await poll(hass)
+    assert 1042 in integration_plug.commands
+    await asyncio.sleep(0.2)
+    assert integration_plug.on

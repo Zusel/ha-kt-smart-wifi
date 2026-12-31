@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any
 import voluptuous as vol
 
 from homeassistant.components import network
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
@@ -23,6 +28,7 @@ from .const import (
     CONF_BSSID,
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
+    CONF_PUSH,
     CONF_SSID,
     DOMAIN,
 )
@@ -56,6 +62,12 @@ class KTConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_error: str | None = None
         self._ssid = ""
         self._bssid = ""
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> "KTOptionsFlow":
+        """Return the options flow."""
+        return KTOptionsFlow()
 
     @callback
     def async_remove(self) -> None:
@@ -205,4 +217,18 @@ class KTConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_DEVICE_TYPE: device.device_type,
                 CONF_DEVICE_KEY: device.key,
             },
+        )
+
+
+class KTOptionsFlow(OptionsFlowWithReload):
+    """Choose where the plug reports to."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Show the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        push = self.config_entry.options.get(CONF_PUSH, False)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({vol.Required(CONF_PUSH, default=push): bool}),
         )

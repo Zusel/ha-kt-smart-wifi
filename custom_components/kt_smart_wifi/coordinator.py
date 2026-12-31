@@ -1,5 +1,6 @@
 """Polling of a KT Smart WiFi plug."""
 
+import asyncio
 from dataclasses import dataclass, replace
 import logging
 import time
@@ -7,24 +8,33 @@ import time
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 
 from .client import KTClient, KTError, async_search
 from .const import (
     APP_KEY,
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
+    CONF_PUSH,
+    CONF_SERVER_CHANGED,
     DOMAIN,
     REDISCOVER_INTERVAL,
     SCAN_INTERVAL,
+    SERVER_CHANGE_INTERVAL,
     TIMER_INTERVAL,
+    VENDOR_SERVER,
 )
 from .protocol import DeviceInfo
+from .push import PushServer
 
 _LOGGER = logging.getLogger(__name__)
 
 type KTConfigEntry = ConfigEntry[KTCoordinator]
+
+PUSH_SERVER: HassKey[PushServer] = HassKey(DOMAIN)
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,20 @@ class PlugData:
 async def async_broadcast_targets(hass: HomeAssistant) -> list[str]:
     """Return the broadcast addresses of the enabled networks."""
     return [str(addr) for addr in await network.async_get_ipv4_broadcast_addresses(hass)]
+
+
+def create_client(entry: KTConfigEntry) -> KTClient:
+    """Create the client for a config entry."""
+    return KTClient(
+        DeviceInfo(
+            mac=entry.data[CONF_MAC],
+            host=entry.data[CONF_HOST],
+            device_type=entry.data[CONF_DEVICE_TYPE],
+            name=entry.data[CONF_NAME],
+            key=entry.data[CONF_DEVICE_KEY],
+        ),
+        APP_KEY,
+    )
 
 
 class KTCoordinator(DataUpdateCoordinator[PlugData]):
@@ -54,21 +78,15 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             name=f"{DOMAIN} {entry.title}",
             update_interval=SCAN_INTERVAL,
         )
-        self.client = KTClient(
-            DeviceInfo(
-                mac=entry.data[CONF_MAC],
-                host=entry.data[CONF_HOST],
-                device_type=entry.data[CONF_DEVICE_TYPE],
-                name=entry.data[CONF_NAME],
-                key=entry.data[CONF_DEVICE_KEY],
-            ),
-            APP_KEY,
-        )
+        self.client = create_client(entry)
         self.firmware: str | None = None
         self._active_timers: int | None = None
         self._next_timer_read = 0.0
         self._countdown_end = 0.0
         self._next_search = 0.0
+        self._push_failed = False
+        self._next_server_change = 0.0
+        self._restore_task: asyncio.Task[None] | None = None
 
     async def _async_setup(self) -> None:
         try:
@@ -85,6 +103,7 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             except KTError as err:
                 _LOGGER.debug("Cannot read the timers: %s", err)
                 self._active_timers = None
+            await self._async_check_server()
         return PlugData(on, self._active_timers)
 
     async def _async_get_state(self) -> bool:
@@ -104,16 +123,77 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             # Otherwise the plug would still switch off after a later "turn on".
             await self.client.async_cancel_countdown()
             self._countdown_end = 0.0
+        if not on:
+            self._cancel_restore()
         await self.client.async_set_state(on)
         self._publish(on)
 
     async def async_turn_on_for(self, seconds: int) -> None:
         """Switch the plug on and let it switch itself off."""
+        self._cancel_restore()
         # First the countdown: if it fails, the plug must not stay on.
         await self.client.async_start_countdown(seconds, False)
         self._countdown_end = time.monotonic() + seconds
         await self.client.async_set_state(True)
         self._publish(True)
+
+    async def _async_check_server(self) -> None:
+        """Let the plug report to Home Assistant, or to the vendor again."""
+        data = self.config_entry.data
+        try:
+            if self.config_entry.options.get(CONF_PUSH):
+                server = self.hass.data.setdefault(PUSH_SERVER, PushServer())
+                await server.async_register(data[CONF_MAC], self._handle_push)
+                host = await network.async_get_source_ip(self.hass, self.client.device.host)
+                target = (host, server.port)
+                if await self.client.async_get_server() != target:
+                    await self._async_change_server(target)
+            elif data.get(CONF_SERVER_CHANGED):
+                if await self._async_change_server(VENDOR_SERVER):
+                    self._mark_server_changed(False)
+        except (KTError, OSError, HomeAssistantError) as err:
+            if not self._push_failed:
+                _LOGGER.warning("Cannot change where the plug reports to: %s", err)
+            self._push_failed = True
+        else:
+            self._push_failed = False
+
+    async def _async_change_server(self, target: tuple[str, int]) -> bool:
+        """Change the server and keep the plug on across its restart."""
+        now = time.monotonic()
+        # The restart would drop a countdown, so wait until it is over.
+        if now < self._next_server_change or await self.client.async_has_countdown():
+            return False
+        self._next_server_change = now + SERVER_CHANGE_INTERVAL
+        on = await self.client.async_get_state()
+        # Remember it first, so it is undone even after a crash.
+        self._mark_server_changed(True)
+        await self.client.async_set_server(*target)
+        if on:
+            self._restore_task = self.config_entry.async_create_background_task(
+                self.hass, self.client.async_restore_on(), f"{DOMAIN} restore"
+            )
+        return True
+
+    def _cancel_restore(self) -> None:
+        if self._restore_task:
+            self._restore_task.cancel()
+            self._restore_task = None
+
+    def _mark_server_changed(self, changed: bool) -> None:
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, data={**self.config_entry.data, CONF_SERVER_CHANGED: changed}
+        )
+
+    @callback
+    def _handle_push(self, on: bool) -> None:
+        if self.data is not None and (on != self.data.on or not self.last_update_success):
+            self._publish(on)
+
+    async def async_stop_push(self) -> None:
+        """Stop listening for reports of the plug."""
+        if server := self.hass.data.get(PUSH_SERVER):
+            await server.async_unregister(self.config_entry.data[CONF_MAC])
 
     def _publish(self, on: bool) -> None:
         self.async_set_updated_data(replace(self.data, on=on))

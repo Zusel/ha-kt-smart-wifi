@@ -7,11 +7,17 @@ DOMAIN = "kt_smart_wifi"
 CONF_BSSID = "bssid"
 CONF_DEVICE_KEY = "device_key"
 CONF_DEVICE_TYPE = "device_type"
+CONF_PUSH = "push"
+CONF_SERVER_CHANGED = "server_changed"
 CONF_SSID = "ssid"
+
+# Cloud server of the vendor, as set in a new plug.
+VENDOR_SERVER = ("iot.kangtai.com.cn", 27531)
 
 # Fixed key of the KT Smart WiFi app, the same for all users. Needed to search devices.
 APP_KEY = "KangTai0abcd1234"
 
 SCAN_INTERVAL = timedelta(seconds=10)
 TIMER_INTERVAL = 300.0  # seconds between reads of the timers stored in the plug
+SERVER_CHANGE_INTERVAL = 3600.0  # seconds; each change restarts the plug
 REDISCOVER_INTERVAL = 60.0  # seconds between searches for an unreachable plug

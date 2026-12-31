@@ -19,10 +19,19 @@ CMD_SEARCH = 1035
 CMD_SWITCH = 1291
 CMD_STATUS = 1292
 CMD_INFO = 1040
+CMD_SERVER_SET = 1042
+CMD_SERVER = 1044
 CMD_TIMERS = 1294
 CMD_COUNTDOWN = 1298
 CMD_COUNTDOWN_START = 1299
 CMD_COUNTDOWN_DELETE = 1300
+
+# Requests a plug sends to its cloud server.
+REPORT_WORK_SERVER = 1
+REPORT_LOGIN = 2
+REPORT_KEEP_ALIVE = 3
+REPORT_NAME = 4
+REPORT_STATE = 8
 
 MAX_COUNTDOWN = 0xFFFF  # seconds
 
@@ -50,6 +59,7 @@ class Header:
     """Plain-text packet header."""
 
     device_type: int
+    mac: str
     payload_len: int
 
 
@@ -60,6 +70,17 @@ class Response:
     sequence: int
     command: int
     result: int
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Report:
+    """Decrypted request of a plug to its cloud server."""
+
+    sequence: int
+    version: int
+    auth: int
+    command: int
     data: bytes = field(repr=False)
 
 
@@ -124,12 +145,12 @@ def parse_header(raw: bytes) -> Header:
     """Parse the plain-text header."""
     if len(raw) < HEADER_LEN:
         raise ProtocolError("Packet too short")
-    version, _, _, device_type, _, _, length = _HEADER.unpack_from(raw)
+    version, _, _, device_type, mac, _, length = _HEADER.unpack_from(raw)
     if version != 2:
         raise ProtocolError("Unknown packet version")
     if not 0 < length <= MAX_PAYLOAD:
         raise ProtocolError("Invalid payload length")
-    return Header(device_type, length)
+    return Header(device_type, mac.hex().upper(), length)
 
 
 def parse_response(payload: bytes, command: int, *keys: str) -> Response:
@@ -170,6 +191,46 @@ def count_active_timers(data: bytes) -> int:
 def build_countdown(seconds: int, on: bool) -> bytes:
     """Build the data that starts a countdown to a switch action."""
     return struct.pack(">BHB4x", 0, seconds, on)
+
+
+def parse_server(data: bytes) -> tuple[str, int]:
+    """Return host and port of the cloud server a plug reports to."""
+    if len(data) < 3 or len(data) < 3 + data[2]:
+        raise ProtocolError("Server answer too short")
+    host = data[3 : 3 + data[2]].split(b"\0")[0].decode("ascii", "replace")
+    return host, int.from_bytes(data[:2], "big")
+
+
+def build_server(host: str, port: int) -> bytes:
+    """Build the data that sets the cloud server."""
+    raw = host.encode("ascii")
+    return struct.pack(">HB", port, len(raw)) + raw
+
+
+def parse_report(payload: bytes, key: str) -> Report:
+    """Decrypt what a plug sends to its cloud server."""
+    plain = _decrypt(payload, key)
+    if len(plain) < _REQUEST.size:
+        raise ProtocolError("Report too short")
+    return Report(*_REQUEST.unpack_from(plain), plain[_REQUEST.size :])
+
+
+def build_report_answer(raw_header: bytes, report: Report, data: bytes, key: str) -> bytes:
+    """Build the answer of the cloud server."""
+    _, _, _, device_type, plug, server, _ = _HEADER.unpack_from(raw_header)
+    head = _RESPONSE.pack(report.sequence, report.version, report.auth, report.command, 0)
+    payload = _encrypt(head + data, key)
+    return _HEADER.pack(2, 3, 0, device_type, server, plug, len(payload)) + payload
+
+
+def build_work_server(ip: bytes, port: int) -> bytes:
+    """Build the data that tells a plug where to log in."""
+    return struct.pack(">4sH", ip, port)
+
+
+def build_keep_alive(interval: int, now: int) -> bytes:
+    """Build the keep-alive data; it also sets the clock of the plug."""
+    return struct.pack(">HQ", interval, now)
 
 
 def parse_search_answer(packet: bytes, app_key: str) -> DeviceInfo:

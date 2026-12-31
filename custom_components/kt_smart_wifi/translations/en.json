@@ -58,6 +58,19 @@
       "pairing": "Sending the Wi-Fi credentials. This can take over a minute."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "KT Smart WiFi options",
+        "data": {
+          "push": "Instant updates, without the vendor cloud"
+        },
+        "data_description": {
+          "push": "The plug then reports to Home Assistant instead of the vendor. The KT app can no longer reach it from outside your home. Home Assistant needs a fixed IP address and TCP port 27531. Turning this off sets the vendor server again. Each change restarts the plug: the power is off for some seconds, then it is switched on again if it was on."
+        }
+      }
+    }
+  },
   "exceptions": {
     "switch_failed": {
       "message": "The plug could not be switched: {error}"

@@ -14,6 +14,8 @@ from .protocol import (
     CMD_COUNTDOWN_START,
     CMD_INFO,
     CMD_SEARCH,
+    CMD_SERVER,
+    CMD_SERVER_SET,
     CMD_STATUS,
     CMD_SWITCH,
     CMD_TIMERS,
@@ -23,11 +25,13 @@ from .protocol import (
     Response,
     build_countdown,
     build_request,
+    build_server,
     count_active_timers,
     parse_firmware,
     parse_header,
     parse_response,
     parse_search_answer,
+    parse_server,
 )
 
 UDP_PORT = 28530
@@ -36,6 +40,8 @@ REQUEST_TIMEOUT = 5.0
 SEARCH_TIMEOUT = 3.0
 SEARCH_REPEATS = 3
 SEARCH_REPEAT_DELAY = 0.3
+RESTART_TIMEOUT = 60.0
+RESTART_POLL = 1.0
 
 _sequence = itertools.cycle(range(1, 1025))
 # Devices answer to a fixed UDP port, so only one search can run at a time.
@@ -141,6 +147,40 @@ class KTClient:
     async def async_get_active_timers(self) -> int:
         """Return how many timers stored in the plug are enabled."""
         return count_active_timers((await self._async_request(CMD_TIMERS)).data)
+
+    async def async_get_server(self) -> tuple[str, int]:
+        """Return host and port of the cloud server the plug reports to."""
+        response = await self._async_request(CMD_SERVER)
+        try:
+            return parse_server(response.data)
+        except ProtocolError as err:
+            raise KTError(str(err)) from err
+
+    async def async_set_server(self, host: str, port: int) -> None:
+        """Change the cloud server the plug reports to.
+
+        The plug restarts some seconds later and is off afterwards.
+        """
+        await self._async_request(CMD_SERVER_SET, build_server(host, port))
+
+    async def async_restore_on(self) -> None:
+        """Wait until the restart has switched the plug off, then switch it on."""
+        try:
+            async with asyncio.timeout(RESTART_TIMEOUT):
+                while True:
+                    await asyncio.sleep(RESTART_POLL)
+                    try:
+                        if not await self.async_get_state():
+                            await self.async_set_state(True)
+                            return
+                    except KTError:
+                        continue  # still restarting
+        except TimeoutError:
+            return
+
+    async def async_has_countdown(self) -> bool:
+        """Return whether a countdown is running."""
+        return (await self._async_request(CMD_COUNTDOWN)).data[:1] not in (b"", b"\0")
 
     async def async_start_countdown(self, seconds: int, on: bool) -> None:
         """Let the plug switch itself after some time, replacing a running countdown."""

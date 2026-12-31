@@ -32,6 +32,7 @@ class FakePlug:
         self.timers = bytes.fromhex("01aa0c1e01000000 0255121400000000 0000000000000000")
         self.countdown = bytes(8)
         self.fail: set[int] = set()
+        self.server = ("iot.kangtai.com.cn", 27531)
         self.udp_port = 0
         self.tcp_port = 0
 
@@ -73,6 +74,12 @@ class FakePlug:
                     assert plain[8] == self.countdown[0] != 0
                     self.countdown = bytes(8)
                 data = self.countdown
+            elif cmd == p.CMD_SERVER:
+                data = p.build_server(self.server[0] + "\0", self.server[1])
+            elif cmd == p.CMD_SERVER_SET:
+                self.server = p.parse_server(plain[8:])
+                self.on = False  # the plug restarts
+                data = b""
             # An unsolicited report must not be mistaken for the answer.
             writer.write(self._answer(3, 0, 1293, 0, b"\x01", self.answer_key))
             writer.write(
@@ -85,6 +92,26 @@ class FakePlug:
             pass
         finally:
             writer.close()
+
+
+class CloudConnection:
+    """Connection of a plug to its cloud server."""
+
+    async def open(self, port: int) -> "CloudConnection":
+        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", port)
+        return self
+
+    async def request(self, cmd: int, data: bytes = b"", mac: str = MAC) -> bytes:
+        body = p._encrypt(struct.pack(">HHHH", 7, 9, 0x4249, cmd) + data, APP_KEY)
+        head = bytes([2, 2, 0, 1]) + bytes.fromhex(mac) + bytes(6)
+        self.writer.write(head + struct.pack(">H", len(body)) + body)
+        head = await self.reader.readexactly(18)
+        assert head[:4] == bytes([2, 3, 0, 1])
+        assert head[10:16].hex().upper() == mac
+        body = await self.reader.readexactly(struct.unpack(">H", head[16:])[0])
+        plain = p._decrypt(body, APP_KEY)
+        assert struct.unpack_from(">HHHHB", plain) == (7, 9, 0x4249, cmd, 0)
+        return plain[9:]
 
 
 @pytest.fixture
