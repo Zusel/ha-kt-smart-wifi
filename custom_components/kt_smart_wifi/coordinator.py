@@ -1,7 +1,5 @@
 """Polling of a KT Smart WiFi plug."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, replace
 import logging
 import time

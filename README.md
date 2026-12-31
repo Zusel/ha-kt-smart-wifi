@@ -5,7 +5,7 @@
 Inoffizielle Integration für WLAN-Steckdosen der App **KT Smart WiFi** (Kangtai Electric).
 Sie spricht direkt über das lokale Netz mit der Steckdose, ohne Cloud und ohne Konto.
 
-> **Status: Entwurf.** Das Protokoll wurde aus der Android-App (2.3.8) gelesen. An einer echten
+> **Status: frühe Version.** Das Protokoll wurde aus der Android-App (2.3.8) gelesen. An einer echten
 > Steckdose (Typ 1) getestet sind Kopplung, Suche, Statusabfrage, Schalten und die Einrichtung in
 > Home Assistant.
 
@@ -33,24 +33,50 @@ Timer, die mit der KT-App angelegt wurden, liegen in der Steckdose und schalten 
 
 Nicht unterstützt: Timer anlegen oder löschen, Funk-Gateways, Rollläden, Garagentore, Dimmer und Lampen.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
-**Mit HACS** (geht erst, wenn dieses Repository öffentlich ist): In HACS über das Drei-Punkte-Menü
-**Benutzerdefinierte Repositories** öffnen, `https://github.com/Zusel/ha-kt-smart-wifi` mit dem Typ
-**Integration** hinzufügen, **KT Smart WiFi** herunterladen und unten bei Schritt 2 weitermachen.
+[![Repository in Home Assistant öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Zusel&repository=ha-kt-smart-wifi&category=integration)
 
-**Von Hand:**
+**Marketplace** (Home Assistant ab 2026.11) oder **HACS** (ältere Versionen): Über den Knopf oben das
+Repository hinzufügen und **KT Smart WiFi** installieren. Der Marketplace braucht dafür eine
+GitHub-Verbindung.
 
-1. Den Ordner `custom_components/kt_smart_wifi` in den Ordner `custom_components` der
-   Home-Assistant-Konfiguration kopieren.
-2. Home Assistant neu starten.
-3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → KT Smart WiFi**.
-4. **Neue Steckdose koppeln** wählen (Steckdose im Pairing-Modus, 2,4-GHz-WLAN) oder
+**Von Hand:** Den Ordner `custom_components/kt_smart_wifi` in den Ordner `custom_components` der
+Home-Assistant-Konfiguration kopieren und Home Assistant neu starten.
+<!-- ha-marketplace:exclude-end -->
+
+## Einrichtung
+
+1. **Einstellungen → Geräte & Dienste → Integration hinzufügen → KT Smart WiFi** öffnen.
+2. **Neue Steckdose koppeln** wählen (Steckdose im Pairing-Modus, 2,4-GHz-WLAN) oder
    **Steckdose ist schon im WLAN**.
+
+| Feld | Bedeutung |
+|---|---|
+| IP-Adresse | Nur nötig, wenn die Suche die Steckdose nicht findet |
+| WLAN-Name (SSID) | 2,4-GHz-Netz, in das die Steckdose soll |
+| WLAN-Passwort | Wird nicht gespeichert; bei offenem Netz leer lassen |
+| Router-Adresse (BSSID) | Optional, kann helfen, wenn die Kopplung scheitert |
 
 Home Assistant muss im selben Netz sein wie die Steckdose, darf aber per Kabel angeschlossen sein.
 Die Kopplung benutzt die UDP-Ports 7001 und 18266, die Suche UDP 28530, das Schalten TCP 28536. Läuft Home Assistant in Docker,
 braucht der Container `network_mode: host`, denn die Steckdose antwortet auf einen festen Port.
+
+## Fehlersuche
+
+- **Integration wird nicht gefunden:** Home Assistant nach dem Kopieren neu starten und die Seite neu laden.
+- **Suche findet nichts:** IP-Adresse von Hand eintragen. In Docker `network_mode: host` prüfen.
+- **Kopplung scheitert:** Pairing-Modus, Passwort und 2,4-GHz-Netz prüfen.
+- **Steckdose schaltet von selbst:** Der Sensor zeigt, ob in ihr noch Timer aus der KT-App gespeichert sind.
+
+## Entfernen
+
+1. Unter **Einstellungen → Geräte & Dienste → KT Smart WiFi** beim Eintrag im Drei-Punkte-Menü **Löschen** wählen.
+2. Die Integration im Marketplace oder in HACS entfernen, bei Installation von Hand den Ordner
+   `custom_components/kt_smart_wifi` löschen. Danach Home Assistant neu starten.
+
+Die Steckdose bleibt mit dem WLAN verbunden und kann neu hinzugefügt werden.
 
 ## Sicherheit
 

@@ -8,6 +8,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -214,3 +215,9 @@ async def test_turn_on_for_errors(hass: HomeAssistant, integration_plug: FakePlu
     with pytest.raises(HomeAssistantError):
         await turn_on_for(hass, {"minutes": 1})
     assert not integration_plug.on
+
+
+async def test_action_without_plug(hass: HomeAssistant) -> None:
+    """The action exists even if no plug is set up."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert hass.services.has_service(DOMAIN, "turn_on_for")

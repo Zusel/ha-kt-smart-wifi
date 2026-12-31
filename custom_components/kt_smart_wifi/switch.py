@@ -1,29 +1,20 @@
 """Switch platform for KT Smart WiFi plugs."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable
 from datetime import timedelta
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .client import KTError
 from .const import DOMAIN
 from .coordinator import KTConfigEntry
 from .entity import KTEntity
-from .protocol import MAX_COUNTDOWN
 
 PARALLEL_UPDATES = 1
-
-ATTR_DURATION = "duration"
-SERVICE_TURN_ON_FOR = "turn_on_for"
 
 
 async def async_setup_entry(
@@ -33,16 +24,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up the switch."""
     async_add_entities([KTSwitch(entry.runtime_data)])
-    entity_platform.async_get_current_platform().async_register_entity_service(
-        SERVICE_TURN_ON_FOR,
-        {
-            vol.Required(ATTR_DURATION): vol.All(
-                cv.time_period,
-                vol.Range(min=timedelta(seconds=1), max=timedelta(seconds=MAX_COUNTDOWN)),
-            )
-        },
-        "async_turn_on_for",
-    )
 
 
 class KTSwitch(KTEntity, SwitchEntity):

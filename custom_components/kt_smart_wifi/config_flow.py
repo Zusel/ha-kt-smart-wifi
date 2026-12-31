@@ -1,10 +1,8 @@
 """Config flow for KT Smart WiFi."""
 
-from __future__ import annotations
-
 import asyncio
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
@@ -157,7 +155,8 @@ class KTConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show progress while the plug joins the Wi-Fi."""
-        assert self._pair_task
+        if TYPE_CHECKING:
+            assert self._pair_task
         if not self._pair_task.done():
             return self.async_show_progress(
                 step_id="pairing", progress_action="pairing", progress_task=self._pair_task

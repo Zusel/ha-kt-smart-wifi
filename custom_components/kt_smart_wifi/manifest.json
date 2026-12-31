@@ -1,10 +1,16 @@
 {
   "domain": "kt_smart_wifi",
   "name": "KT Smart WiFi",
+  "categories": [
+    "plugs_switches"
+  ],
   "codeowners": [
     "@Zusel"
   ],
   "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
   "dependencies": [
     "network"
   ],

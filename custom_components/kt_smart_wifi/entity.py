@@ -1,7 +1,5 @@
 """Common parts of the KT Smart WiFi entities."""
 
-from __future__ import annotations
-
 from homeassistant.helpers.device_registry import (
     CONNECTION_NETWORK_MAC,
     DeviceInfo,
