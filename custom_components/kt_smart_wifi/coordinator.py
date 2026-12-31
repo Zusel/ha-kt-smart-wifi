@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.hass_dict import HassKey
 
@@ -19,8 +20,10 @@ from .const import (
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
     CONF_PUSH,
+    CONF_PUSH_ADDRESS,
     CONF_SERVER_CHANGED,
     DOMAIN,
+    PUSH_CONNECT_TIMEOUT,
     REDISCOVER_INTERVAL,
     SCAN_INTERVAL,
     SERVER_CHANGE_INTERVAL,
@@ -28,7 +31,7 @@ from .const import (
     VENDOR_SERVER,
 )
 from .protocol import DeviceInfo
-from .push import PushServer
+from .push import PushCallbacks, PushServer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +87,8 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
         self._next_timer_read = 0.0
         self._countdown_end = 0.0
         self._next_search = 0.0
+        self.push_connected = False
+        self._push_deadline: float | None = None
         self._push_failed = False
         self._next_server_change = 0.0
         self._restore_task: asyncio.Task[None] | None = None
@@ -104,6 +109,7 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
                 _LOGGER.debug("Cannot read the timers: %s", err)
                 self._active_timers = None
             await self._async_check_server()
+        self._check_connection()
         return PlugData(on, self._active_timers)
 
     async def _async_get_state(self) -> bool:
@@ -143,8 +149,15 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
         try:
             if self.config_entry.options.get(CONF_PUSH):
                 server = self.hass.data.setdefault(PUSH_SERVER, PushServer())
-                await server.async_register(data[CONF_MAC], self._handle_push)
-                host = await network.async_get_source_ip(self.hass, self.client.device.host)
+                await server.async_register(
+                    data[CONF_MAC], PushCallbacks(self._handle_push, self._handle_connected)
+                )
+                if self._push_deadline is None:
+                    self._push_deadline = time.monotonic() + PUSH_CONNECT_TIMEOUT
+                host = self.config_entry.options.get(
+                    CONF_PUSH_ADDRESS
+                ) or await network.async_get_source_ip(self.hass, self.client.device.host)
+                server.address = host
                 target = (host, server.port)
                 if await self.client.async_get_server() != target:
                     await self._async_change_server(target)
@@ -190,10 +203,44 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
         if self.data is not None and (on != self.data.on or not self.last_update_success):
             self._publish(on)
 
+    @property
+    def push_issue_id(self) -> str:
+        """Return the ID of the repair issue."""
+        return f"push_unreachable_{self.config_entry.entry_id}"
+
+    def _check_connection(self) -> None:
+        """Tell the user if the plug cannot reach Home Assistant."""
+        if self._push_deadline is None or time.monotonic() < self._push_deadline:
+            return
+        server = self.hass.data[PUSH_SERVER]
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self.push_issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="push_unreachable",
+            translation_placeholders={
+                "name": self.config_entry.title,
+                "address": server.address or "?",
+                "port": str(server.port),
+            },
+        )
+
+    @callback
+    def _handle_connected(self, connected: bool) -> None:
+        self._push_deadline = None if connected else time.monotonic() + PUSH_CONNECT_TIMEOUT
+        if connected:
+            ir.async_delete_issue(self.hass, DOMAIN, self.push_issue_id)
+        if connected != self.push_connected:
+            self.push_connected = connected
+            self.async_update_listeners()
+
     async def async_stop_push(self) -> None:
         """Stop listening for reports of the plug."""
         if server := self.hass.data.get(PUSH_SERVER):
             await server.async_unregister(self.config_entry.data[CONF_MAC])
+        ir.async_delete_issue(self.hass, DOMAIN, self.push_issue_id)
 
     def _publish(self, on: bool) -> None:
         self.async_set_updated_data(replace(self.data, on=on))

@@ -1,6 +1,7 @@
 """Config flow for KT Smart WiFi."""
 
 import asyncio
+from ipaddress import IPv4Address
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +30,14 @@ from .const import (
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
     CONF_PUSH,
+    CONF_PUSH_ADDRESS,
     CONF_SSID,
     DOMAIN,
 )
-from .coordinator import async_broadcast_targets
+from .coordinator import PUSH_SERVER, async_broadcast_targets
 from .esptouch import UNKNOWN_BSSID, PairingTimeout, async_pair
 from .protocol import UNSUPPORTED_TYPES, DeviceInfo
+from .push import async_port_free
 
 # After joining, the plug needs some seconds before it answers searches.
 SEARCHES_AFTER_PAIRING = 8
@@ -48,6 +51,14 @@ def _parse_bssid(text: str) -> bytes | None:
         return UNKNOWN_BSSID
     digits = re.sub(r"[:-]", "", text)
     return bytes.fromhex(digits) if re.fullmatch(r"[0-9A-Fa-f]{12}", digits) else None
+
+
+def _is_ipv4(text: str) -> bool:
+    try:
+        IPv4Address(text)
+    except ValueError:
+        return False
+    return True
 
 
 class KTConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -225,10 +236,25 @@ class KTOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show the options."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        push = self.config_entry.options.get(CONF_PUSH, False)
+            address = user_input.get(CONF_PUSH_ADDRESS, "").strip()
+            user_input = {CONF_PUSH: user_input[CONF_PUSH], CONF_PUSH_ADDRESS: address}
+            server = self.hass.data.get(PUSH_SERVER)
+            running = server is not None and server.running
+            if address and not _is_ipv4(address):
+                errors[CONF_PUSH_ADDRESS] = "invalid_address"
+            elif user_input[CONF_PUSH] and not running and not await async_port_free():
+                errors["base"] = "port_in_use"
+            else:
+                return self.async_create_entry(data=user_input)
+        schema = vol.Schema(
+            {vol.Required(CONF_PUSH, default=False): bool, vol.Optional(CONF_PUSH_ADDRESS): str}
+        )
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(CONF_PUSH, default=push): bool}),
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or self.config_entry.options
+            ),
+            errors=errors,
         )

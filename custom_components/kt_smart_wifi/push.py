@@ -1,7 +1,9 @@
 """Local stand-in for the vendor cloud: plugs report changes here at once."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 import logging
 import socket
 import time
@@ -30,17 +32,43 @@ KEEP_ALIVE = 30  # seconds
 IDLE_TIMEOUT = 3 * KEEP_ALIVE
 
 
+async def async_port_free() -> bool:
+    """Return whether the server could listen on its port."""
+    try:
+        server = await asyncio.start_server(lambda r, w: w.close(), "0.0.0.0", SERVER_PORT)
+    except OSError:
+        return False
+    server.close()
+    return True
+
+
+@dataclass(frozen=True)
+class PushCallbacks:
+    """What to call for a plug."""
+
+    state: Callable[[bool], None]
+    connected: Callable[[bool], None]
+
+
 class PushServer:
     """Accept the connections of all plugs that report to Home Assistant."""
 
     def __init__(self) -> None:
         """Initialize the server."""
-        self._callbacks: dict[str, Callable[[bool], None]] = {}
+        self._callbacks: dict[str, PushCallbacks] = {}
+        self._connections: Counter[str] = Counter()
         self._lock = asyncio.Lock()
         self._server: asyncio.Server | None = None
         self.port = SERVER_PORT
+        # Where plugs reach Home Assistant; differs from the local address in a container.
+        self.address: str | None = None
 
-    async def async_register(self, mac: str, callback: Callable[[bool], None]) -> None:
+    @property
+    def running(self) -> bool:
+        """Return whether the server is listening."""
+        return self._server is not None
+
+    async def async_register(self, mac: str, callbacks: PushCallbacks) -> None:
         """Listen for a plug; raises OSError if the port is taken."""
         async with self._lock:
             if self._server is None:
@@ -48,7 +76,7 @@ class PushServer:
                     self._async_serve, "0.0.0.0", self.port, limit=HEADER_LEN + 4096
                 )
                 self.port = self._server.sockets[0].getsockname()[1]
-            self._callbacks[mac] = callback
+            self._callbacks[mac] = callbacks
 
     async def async_unregister(self, mac: str) -> None:
         """Stop listening for a plug, and altogether after the last one."""
@@ -63,17 +91,22 @@ class PushServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         local_ip = writer.get_extra_info("sockname")[0]
+        mac: str | None = None
         try:
             while True:
                 async with asyncio.timeout(IDLE_TIMEOUT):
                     raw = await reader.readexactly(HEADER_LEN)
                     header = parse_header(raw)
                     payload = await reader.readexactly(header.payload_len)
-                callback = self._callbacks.get(header.mac)
-                if callback is None:
+                callbacks = self._callbacks.get(header.mac)
+                if callbacks is None or mac not in (None, header.mac):
                     _LOGGER.debug("Closing the connection of an unknown device")
                     return
                 report = parse_report(payload, APP_KEY)
+                if mac is None and report.command != REPORT_WORK_SERVER:
+                    # The plug asks for the work server on a separate connection.
+                    mac = header.mac
+                    self._count(mac, 1)
                 data = self._answer(report, local_ip)
                 if data is None:
                     _LOGGER.debug("Ignoring unknown report %s", report.command)
@@ -81,16 +114,24 @@ class PushServer:
                 writer.write(build_report_answer(raw, report, data, APP_KEY))
                 await writer.drain()
                 if report.command == REPORT_STATE and report.data:
-                    callback(report.data[0] == 1)
+                    callbacks.state(report.data[0] == 1)
         except (OSError, asyncio.IncompleteReadError, ProtocolError) as err:
             # TimeoutError is an OSError.
             _LOGGER.debug("Connection of a plug ended: %s", err)
         finally:
             writer.close()
+            if mac is not None:
+                self._count(mac, -1)
+
+    def _count(self, mac: str, change: int) -> None:
+        # After a restart of the plug, old connections stay open for a while.
+        self._connections[mac] += change
+        if callbacks := self._callbacks.get(mac):
+            callbacks.connected(self._connections[mac] > 0)
 
     def _answer(self, report: Report, local_ip: str) -> bytes | None:
         if report.command == REPORT_WORK_SERVER:
-            return build_work_server(socket.inet_aton(local_ip), self.port)
+            return build_work_server(socket.inet_aton(self.address or local_ip), self.port)
         if report.command == REPORT_LOGIN:
             return bytes([len(APP_KEY)]) + APP_KEY.encode("ascii")
         if report.command == REPORT_KEEP_ALIVE:

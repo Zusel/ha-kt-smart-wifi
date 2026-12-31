@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
@@ -251,11 +251,14 @@ async def test_push(hass: HomeAssistant, integration_plug: FakePlug, local_push:
     await set_push(hass, entry, True)
     host, port = integration_plug.server
     assert host == "127.0.0.1"
+    connected = "binary_sensor.testdose_connection_for_instant_updates"
+    assert hass.states.get(connected).state == "off"
     cloud = await CloudConnection().open(port)
     assert await cloud.request(1) == bytes([127, 0, 0, 1]) + port.to_bytes(2, "big")
     assert (await cloud.request(2))[0] == 16
     assert (await cloud.request(3))[:2] == bytes([0, 30])
     assert await cloud.request(4, b"\x01\x01\x06\x00") == b""
+    assert hass.states.get(connected).state == "on"
     for on in (True, False):
         integration_plug.on = on
         assert await cloud.request(8, bytes([on])) == b""
@@ -266,6 +269,10 @@ async def test_push(hass: HomeAssistant, integration_plug: FakePlug, local_push:
     with pytest.raises(asyncio.IncompleteReadError):
         await stranger.request(8, b"\x01", mac="010203040506")
     assert hass.states.get(ENTITY).state == "off"
+
+    cloud.writer.close()
+    await asyncio.sleep(0.05)
+    assert hass.states.get(connected).state == "off"
 
     # An address change of Home Assistant is corrected, but not too often.
     integration_plug.server = ("10.0.0.1", port)
@@ -298,7 +305,12 @@ async def test_push_port_taken(
 ) -> None:
     entry = (await start_flow(hass))["result"]
     with patch.object(push.asyncio, "start_server", AsyncMock(side_effect=OSError("in use"))):
-        await set_push(hass, entry, True)
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(flow["flow_id"], {"push": True})
+        assert result["errors"] == {"base": "port_in_use"}
+        # Taken only after the dialog.
+        with patch.object(config_flow, "async_port_free", AsyncMock(return_value=True)):
+            await set_push(hass, entry, True)
     assert integration_plug.server == ("iot.kangtai.com.cn", 27531)  # not redirected
     assert hass.states.get(ENTITY).state == "off"
 
@@ -319,3 +331,33 @@ async def test_push_keeps_plug_on(
     assert 1042 in integration_plug.commands
     await asyncio.sleep(0.2)
     assert integration_plug.on
+
+
+async def test_push_unreachable(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None
+) -> None:
+    """A container that does not publish the port is reported."""
+    entry = (await start_flow(hass))["result"]
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    data = {"push": True, "push_address": "nonsense"}
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], data)
+    assert result["errors"] == {"push_address": "invalid_address"}
+    data["push_address"] = "127.0.0.2"  # address of the Docker host
+    await hass.config_entries.options.async_configure(flow["flow_id"], data)
+    await hass.async_block_till_done()
+    host, port = integration_plug.server
+    assert host == "127.0.0.2"
+
+    kt = entry.runtime_data
+    issues = ir.async_get(hass)
+    await poll(hass)
+    assert not issues.async_get_issue(DOMAIN, kt.push_issue_id)  # still has time
+    kt._push_deadline = 0
+    await poll(hass)
+    assert issues.async_get_issue(DOMAIN, kt.push_issue_id)
+
+    cloud = await CloudConnection().open(port)
+    assert (await cloud.request(1))[:4] == bytes([127, 0, 0, 2])
+    await cloud.request(2)
+    assert not issues.async_get_issue(DOMAIN, kt.push_issue_id)
+    cloud.writer.close()

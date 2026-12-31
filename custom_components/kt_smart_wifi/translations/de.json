@@ -63,12 +63,18 @@
       "init": {
         "title": "Optionen für KT Smart WiFi",
         "data": {
-          "push": "Sofortmeldungen, ohne Hersteller-Cloud"
+          "push": "Sofortmeldungen, ohne Hersteller-Cloud",
+          "push_address": "Adresse von Home Assistant"
         },
         "data_description": {
-          "push": "Die Steckdose meldet sich dann bei Home Assistant statt beim Hersteller. Die KT-App erreicht sie nicht mehr von unterwegs. Home Assistant braucht eine feste IP-Adresse und den TCP-Port 27531. Beim Ausschalten wird wieder der Hersteller-Server eingetragen. Jede Umstellung startet die Steckdose neu: Der Strom ist einige Sekunden weg, danach wird sie wieder eingeschaltet, falls sie an war."
+          "push": "Die Steckdose meldet sich dann bei Home Assistant statt beim Hersteller. Die KT-App erreicht sie nicht mehr von unterwegs. Home Assistant braucht eine feste IP-Adresse und den TCP-Port 27531. Beim Ausschalten wird wieder der Hersteller-Server eingetragen. Jede Umstellung startet die Steckdose neu: Der Strom ist einige Sekunden weg, danach wird sie wieder eingeschaltet, falls sie an war.",
+          "push_address": "Nur nötig, wenn Home Assistant in einem Container ohne Host-Netzwerk läuft. Trag die IP-Adresse des Docker-Rechners ein und gib dort den TCP-Port 27531 frei. Sonst leer lassen."
         }
       }
+    },
+    "error": {
+      "port_in_use": "Der TCP-Port 27531 wird auf dem Home-Assistant-Rechner schon benutzt. Beende zuerst das andere Programm.",
+      "invalid_address": "Gib eine IPv4-Adresse wie 192.168.1.10 ein."
     }
   },
   "exceptions": {
@@ -77,6 +83,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "push_connection": {
+        "name": "Verbindung für Sofortmeldungen"
+      }
+    },
     "sensor": {
       "active_timers": {
         "name": "Aktive Timer in der Steckdose"
@@ -93,6 +104,12 @@
           "description": "Wie lange die Steckdose an bleibt, höchstens 18 Stunden und 12 Minuten."
         }
       }
+    }
+  },
+  "issues": {
+    "push_unreachable": {
+      "title": "{name} erreicht Home Assistant nicht",
+      "description": "Die Steckdose soll sich bei {address}, TCP-Port {port}, melden, hat das aber seit einigen Minuten nicht getan. Schalten funktioniert weiter, Änderungen erscheinen aber erst nach bis zu 10 Sekunden.\n\nLäuft Home Assistant in einem Container, nutze das Host-Netzwerk oder gib den Port mit `{port}:{port}` frei und trag die IP-Adresse des Docker-Rechners in den Optionen der Integration ein. Prüfe auch die Firewall."
     }
   }
 }

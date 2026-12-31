@@ -8,6 +8,7 @@ CONF_BSSID = "bssid"
 CONF_DEVICE_KEY = "device_key"
 CONF_DEVICE_TYPE = "device_type"
 CONF_PUSH = "push"
+CONF_PUSH_ADDRESS = "push_address"
 CONF_SERVER_CHANGED = "server_changed"
 CONF_SSID = "ssid"
 
@@ -20,4 +21,5 @@ APP_KEY = "KangTai0abcd1234"
 SCAN_INTERVAL = timedelta(seconds=10)
 TIMER_INTERVAL = 300.0  # seconds between reads of the timers stored in the plug
 SERVER_CHANGE_INTERVAL = 3600.0  # seconds; each change restarts the plug
+PUSH_CONNECT_TIMEOUT = 180.0  # seconds a plug may take to report to Home Assistant
 REDISCOVER_INTERVAL = 60.0  # seconds between searches for an unreachable plug

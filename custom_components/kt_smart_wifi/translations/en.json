@@ -63,12 +63,18 @@
       "init": {
         "title": "KT Smart WiFi options",
         "data": {
-          "push": "Instant updates, without the vendor cloud"
+          "push": "Instant updates, without the vendor cloud",
+          "push_address": "Address of Home Assistant"
         },
         "data_description": {
-          "push": "The plug then reports to Home Assistant instead of the vendor. The KT app can no longer reach it from outside your home. Home Assistant needs a fixed IP address and TCP port 27531. Turning this off sets the vendor server again. Each change restarts the plug: the power is off for some seconds, then it is switched on again if it was on."
+          "push": "The plug then reports to Home Assistant instead of the vendor. The KT app can no longer reach it from outside your home. Home Assistant needs a fixed IP address and TCP port 27531. Turning this off sets the vendor server again. Each change restarts the plug: the power is off for some seconds, then it is switched on again if it was on.",
+          "push_address": "Only needed if Home Assistant runs in a container without the host network. Enter the IP address of the Docker machine and publish TCP port 27531 there. Otherwise leave it empty."
         }
       }
+    },
+    "error": {
+      "port_in_use": "TCP port 27531 is already in use on the Home Assistant machine. Stop the other program first.",
+      "invalid_address": "Enter an IPv4 address like 192.168.1.10."
     }
   },
   "exceptions": {
@@ -77,6 +83,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "push_connection": {
+        "name": "Connection for instant updates"
+      }
+    },
     "sensor": {
       "active_timers": {
         "name": "Active timers in the plug"
@@ -93,6 +104,12 @@
           "description": "How long the plug stays on, at most 18 hours and 12 minutes."
         }
       }
+    }
+  },
+  "issues": {
+    "push_unreachable": {
+      "title": "{name} cannot reach Home Assistant",
+      "description": "The plug should report to {address}, TCP port {port}, but has not done so for several minutes. Switching still works, but changes only show up after up to 10 seconds.\n\nIf Home Assistant runs in a container, use the host network, or publish the port with `{port}:{port}` and enter the IP address of the Docker machine in the options of the integration. Also check the firewall."
     }
   }
 }

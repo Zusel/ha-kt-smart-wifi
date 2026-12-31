@@ -75,6 +75,11 @@ Knopf am Gerät. Die Abfrage alle 10 Sekunden läuft als Absicherung weiter.
 - **Jede Umstellung startet die Steckdose neu.** Der Strom ist einige Sekunden weg. War sie an, schaltet Home
   Assistant sie danach wieder ein. Läuft gerade „Für eine Zeit einschalten“, wird die Umstellung verschoben.
 - Nach dem Einschalten kann es etwa eine Minute dauern, bis sich die Steckdose meldet.
+- **Prüfen:** Die Diagnose-Anzeige „Verbindung für Sofortmeldungen“ auf der Geräteseite zeigt, ob die Steckdose
+  Home Assistant wirklich erreicht. Meldet sie sich drei Minuten lang nicht, erscheint ein Hinweis unter
+  **Einstellungen → System → Reparaturen**. Ist der Port schon belegt, meldet das gleich der Dialog.
+- **Docker:** Mit `network_mode: host` ist nichts weiter nötig. Sonst den Port mit `27531:27531` freigeben und in der
+  Option die IP-Adresse des Docker-Rechners eintragen, denn der Container kennt nur seine interne Adresse.
 - Beim Ausschalten der Option oder Löschen des Eintrags wird der Hersteller-Server wieder eingetragen. Dafür muss
   die Steckdose erreichbar sein. Andere Geräte im Netz könnten den Server ebenfalls ändern.
 
