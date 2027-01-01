@@ -268,6 +268,10 @@ async def test_push(hass: HomeAssistant, integration_plug: FakePlug, local_push:
     stranger = await CloudConnection().open(port)
     with pytest.raises(asyncio.IncompleteReadError):
         await stranger.request(8, b"\x01", mac="010203040506")
+    # Another device that knows the MAC address of the plug.
+    fake = await CloudConnection().open(port, "127.0.0.3")
+    with pytest.raises((asyncio.IncompleteReadError, ConnectionResetError)):
+        await fake.request(8, b"\x01")
     assert hass.states.get(ENTITY).state == "off"
 
     cloud.writer.close()
@@ -287,6 +291,66 @@ async def test_push(hass: HomeAssistant, integration_plug: FakePlug, local_push:
     assert integration_plug.server == ("iot.kangtai.com.cn", 27531)
     with pytest.raises(OSError):
         await CloudConnection().open(port)
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_push_restores_original_server(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None, remove: bool
+) -> None:
+    """The plug gets back what it had, not the server of the vendor."""
+    integration_plug.server = ("10.1.2.3", 1234)
+    entry = (await start_flow(hass))["result"]
+    await set_push(hass, entry, True)
+    assert integration_plug.server[0] == "127.0.0.1"
+    # A new address of Home Assistant must not replace the stored original.
+    with patch.object(
+        coordinator.network, "async_get_source_ip", AsyncMock(return_value="127.0.0.9")
+    ):
+        entry.runtime_data._next_timer_read = entry.runtime_data._next_server_change = 0
+        await poll(hass)
+    assert integration_plug.server[0] == "127.0.0.9"
+    if remove:
+        await hass.config_entries.async_remove(entry.entry_id)
+    else:
+        await set_push(hass, entry, False)
+        assert "original_server" not in entry.data
+    assert integration_plug.server == ("10.1.2.3", 1234)
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("own", [False, True])
+async def test_push_without_original_server(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None, remove: bool, own: bool
+) -> None:
+    """Nothing is written if the original is unknown: already ours, or changed by 0.3.0."""
+    entry = (await start_flow(hass))["result"]
+    with patch.object(push, "SERVER_PORT", 0 if not own else (port := await free_port())):
+        if own:
+            integration_plug.server = ("127.0.0.1", port)
+        else:
+            integration_plug.server = ("127.0.0.8", 27531)  # old address of Home Assistant
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, "server_changed": True}
+            )
+        await set_push(hass, entry, True)
+    assert "original_server" not in entry.data
+    before = integration_plug.server
+    assert before[0] == "127.0.0.1"
+    writes = integration_plug.commands.count(1042)
+    assert writes == (0 if own else 1)
+    if remove:
+        await hass.config_entries.async_remove(entry.entry_id)
+    else:
+        await set_push(hass, entry, False)
+    assert integration_plug.server == before
+    assert integration_plug.commands.count(1042) == writes
+
+
+async def free_port() -> int:
+    server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    server.close()
+    return port
 
 
 async def test_push_removed(
@@ -360,4 +424,31 @@ async def test_push_unreachable(
     assert (await cloud.request(1))[:4] == bytes([127, 0, 0, 2])
     await cloud.request(2)
     assert not issues.async_get_issue(DOMAIN, kt.push_issue_id)
+    cloud.writer.close()
+
+
+async def test_push_rewritten_address(
+    hass: HomeAssistant, integration_plug: FakePlug, local_push: None
+) -> None:
+    """Behind Docker's address translation, a report only makes us ask the plug."""
+    entry = (await start_flow(hass))["result"]
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    data = {"push": True, "push_address": "127.0.0.2"}
+    await hass.config_entries.options.async_configure(flow["flow_id"], data)
+    await hass.async_block_till_done()
+    cloud = await CloudConnection().open(integration_plug.server[1], "127.0.0.3")
+    with patch.object(entry.runtime_data, "_publish") as publish:
+        polls = integration_plug.commands.count(1292)
+        assert await cloud.request(8, b"\x01") == b""  # a lie: the plug is off
+        await asyncio.sleep(0.1)
+        assert integration_plug.commands.count(1292) == polls + 1
+        publish.assert_not_called()
+    assert hass.states.get(ENTITY).state == "off"
+
+    await poll(hass)  # the cooldown between two queries is over
+    integration_plug.on = True
+    await cloud.request(8, b"\x01")
+    await asyncio.sleep(0.1)
+    await poll(hass)
+    assert hass.states.get(ENTITY).state == "on"
     cloud.writer.close()

@@ -197,13 +197,13 @@ def parse_server(data: bytes) -> tuple[str, int]:
     """Return host and port of the cloud server a plug reports to."""
     if len(data) < 3 or len(data) < 3 + data[2]:
         raise ProtocolError("Server answer too short")
-    host = data[3 : 3 + data[2]].split(b"\0")[0].decode("ascii", "replace")
+    host = data[3 : 3 + data[2]].split(b"\0")[0].decode("latin-1")
     return host, int.from_bytes(data[:2], "big")
 
 
 def build_server(host: str, port: int) -> bytes:
     """Build the data that sets the cloud server."""
-    raw = host.encode("ascii")
+    raw = host.encode("latin-1")
     return struct.pack(">HB", port, len(raw)) + raw
 
 

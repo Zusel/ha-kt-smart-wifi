@@ -8,7 +8,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .client import KTError
-from .const import CONF_SERVER_CHANGED, DOMAIN, VENDOR_SERVER
+from .const import CONF_ORIGINAL_SERVER, DOMAIN
 from .coordinator import KTConfigEntry, KTCoordinator, create_client
 from .services import async_setup_services
 
@@ -46,13 +46,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: KTConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: KTConfigEntry) -> None:
-    """Let the plug report to the vendor again."""
-    if not entry.data.get(CONF_SERVER_CHANGED):
+    """Let the plug report to its original server again."""
+    if not (original := entry.data.get(CONF_ORIGINAL_SERVER)):
         return
+    target = (original[0], original[1])
     client = create_client(entry)
     try:
+        if await client.async_get_server() == target:
+            return
         on = await client.async_get_state()
-        await client.async_set_server(*VENDOR_SERVER)
+        await client.async_set_server(*target)
         if on:
             hass.async_create_background_task(client.async_restore_on(), f"{DOMAIN} restore")
     except KTError as err:

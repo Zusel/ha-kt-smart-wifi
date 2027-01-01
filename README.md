@@ -80,8 +80,13 @@ Knopf am Gerät. Die Abfrage alle 10 Sekunden läuft als Absicherung weiter.
   **Einstellungen → System → Reparaturen**. Ist der Port schon belegt, meldet das gleich der Dialog.
 - **Docker:** Mit `network_mode: host` ist nichts weiter nötig. Sonst den Port mit `27531:27531` freigeben und in der
   Option die IP-Adresse des Docker-Rechners eintragen, denn der Container kennt nur seine interne Adresse.
-- Beim Ausschalten der Option oder Löschen des Eintrags wird der Hersteller-Server wieder eingetragen. Dafür muss
-  die Steckdose erreichbar sein. Andere Geräte im Netz könnten den Server ebenfalls ändern.
+- Beim Ausschalten der Option oder Löschen des Eintrags wird genau der Server wieder eingetragen, der vorher in der
+  Steckdose stand. Dafür muss sie erreichbar sein. Wer die Option schon mit 0.3.0 eingeschaltet hat: Diese Version
+  hat den alten Server nicht gespeichert, die Steckdose bleibt dann auf Home Assistant eingestellt.
+- **Sicherheit:** Home Assistant nimmt Meldungen nur von der IP-Adresse der Steckdose an. Ist die Adresse von Home
+  Assistant von Hand eingetragen (Docker ohne Host-Netzwerk), kann Docker den Absender verändern. Eine Meldung von
+  einer anderen Adresse löst dann nur eine Abfrage der Steckdose aus, ihr Inhalt wird nicht übernommen. Andere Geräte
+  im Netz könnten den Server in der Steckdose aber ebenfalls ändern.
 
 ## Fehlersuche
 

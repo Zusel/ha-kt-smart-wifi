@@ -67,7 +67,7 @@
           "push_address": "Adresse von Home Assistant"
         },
         "data_description": {
-          "push": "Die Steckdose meldet sich dann bei Home Assistant statt beim Hersteller. Die KT-App erreicht sie nicht mehr von unterwegs. Home Assistant braucht eine feste IP-Adresse und den TCP-Port 27531. Beim Ausschalten wird wieder der Hersteller-Server eingetragen. Jede Umstellung startet die Steckdose neu: Der Strom ist einige Sekunden weg, danach wird sie wieder eingeschaltet, falls sie an war.",
+          "push": "Die Steckdose meldet sich dann bei Home Assistant statt beim Hersteller. Die KT-App erreicht sie nicht mehr von unterwegs. Home Assistant braucht eine feste IP-Adresse und den TCP-Port 27531. Beim Ausschalten wird wieder der Server eingetragen, der vorher in der Steckdose stand. Jede Umstellung startet die Steckdose neu: Der Strom ist einige Sekunden weg, danach wird sie wieder eingeschaltet, falls sie an war.",
           "push_address": "Nur nötig, wenn Home Assistant in einem Container ohne Host-Netzwerk läuft. Trag die IP-Adresse des Docker-Rechners ein und gib dort den TCP-Port 27531 frei. Sonst leer lassen."
         }
       }

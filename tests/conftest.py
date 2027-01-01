@@ -97,8 +97,10 @@ class FakePlug:
 class CloudConnection:
     """Connection of a plug to its cloud server."""
 
-    async def open(self, port: int) -> "CloudConnection":
-        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", port)
+    async def open(self, port: int, source: str = "127.0.0.1") -> "CloudConnection":
+        self.reader, self.writer = await asyncio.open_connection(
+            "127.0.0.1", port, local_addr=(source, 0)
+        )
         return self
 
     async def request(self, cmd: int, data: bytes = b"", mac: str = MAC) -> bytes:

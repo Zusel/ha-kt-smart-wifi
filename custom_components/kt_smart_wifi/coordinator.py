@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, replace
 import logging
 import time
+from typing import Any
 
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry
@@ -19,6 +20,8 @@ from .const import (
     APP_KEY,
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
+    CONF_ORIGINAL_SERVER,
+    CONF_OWN_SERVER,
     CONF_PUSH,
     CONF_PUSH_ADDRESS,
     CONF_SERVER_CHANGED,
@@ -28,7 +31,6 @@ from .const import (
     SCAN_INTERVAL,
     SERVER_CHANGE_INTERVAL,
     TIMER_INTERVAL,
-    VENDOR_SERVER,
 )
 from .protocol import DeviceInfo
 from .push import PushCallbacks, PushServer
@@ -150,7 +152,14 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             if self.config_entry.options.get(CONF_PUSH):
                 server = self.hass.data.setdefault(PUSH_SERVER, PushServer())
                 await server.async_register(
-                    data[CONF_MAC], PushCallbacks(self._handle_push, self._handle_connected)
+                    data[CONF_MAC],
+                    PushCallbacks(
+                        host=lambda: self.client.device.host,
+                        address_rewritten=bool(self.config_entry.options.get(CONF_PUSH_ADDRESS)),
+                        state=self._handle_push,
+                        unverified_state=self._handle_unverified_push,
+                        connected=self._handle_connected,
+                    ),
                 )
                 if self._push_deadline is None:
                     self._push_deadline = time.monotonic() + PUSH_CONNECT_TIMEOUT
@@ -159,11 +168,18 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
                 ) or await network.async_get_source_ip(self.hass, self.client.device.host)
                 server.address = host
                 target = (host, server.port)
-                if await self.client.async_get_server() != target:
-                    await self._async_change_server(target)
-            elif data.get(CONF_SERVER_CHANGED):
-                if await self._async_change_server(VENDOR_SERVER):
-                    self._mark_server_changed(False)
+                current = await self.client.async_get_server()
+                if current == target or await self._async_change_server(
+                    target, None if self._is_own_server(current) else current
+                ):
+                    self._update_entry_data({CONF_OWN_SERVER: list(target)}, CONF_SERVER_CHANGED)
+            elif original := data.get(CONF_ORIGINAL_SERVER):
+                target = (original[0], original[1])
+                if (
+                    await self.client.async_get_server() == target
+                    or await self._async_change_server(target)
+                ):
+                    self._update_entry_data({}, CONF_ORIGINAL_SERVER, CONF_OWN_SERVER)
         except (KTError, OSError, HomeAssistantError) as err:
             if not self._push_failed:
                 _LOGGER.warning("Cannot change where the plug reports to: %s", err)
@@ -171,7 +187,16 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
         else:
             self._push_failed = False
 
-    async def _async_change_server(self, target: tuple[str, int]) -> bool:
+    def _is_own_server(self, server: tuple[str, int]) -> bool:
+        """Return whether Home Assistant set this server, maybe under an old address."""
+        data = self.config_entry.data
+        if own := data.get(CONF_OWN_SERVER):
+            return server == (own[0], own[1])
+        return bool(data.get(CONF_SERVER_CHANGED))
+
+    async def _async_change_server(
+        self, target: tuple[str, int], original: tuple[str, int] | None = None
+    ) -> bool:
         """Change the server and keep the plug on across its restart."""
         now = time.monotonic()
         # The restart would drop a countdown, so wait until it is over.
@@ -179,8 +204,9 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             return False
         self._next_server_change = now + SERVER_CHANGE_INTERVAL
         on = await self.client.async_get_state()
-        # Remember it first, so it is undone even after a crash.
-        self._mark_server_changed(True)
+        if original and CONF_ORIGINAL_SERVER not in self.config_entry.data:
+            # Remember it first, so it is undone even after a crash.
+            self._update_entry_data({CONF_ORIGINAL_SERVER: list(original)})
         await self.client.async_set_server(*target)
         if on:
             self._restore_task = self.config_entry.async_create_background_task(
@@ -193,15 +219,21 @@ class KTCoordinator(DataUpdateCoordinator[PlugData]):
             self._restore_task.cancel()
             self._restore_task = None
 
-    def _mark_server_changed(self, changed: bool) -> None:
-        self.hass.config_entries.async_update_entry(
-            self.config_entry, data={**self.config_entry.data, CONF_SERVER_CHANGED: changed}
-        )
+    def _update_entry_data(self, changes: dict[str, Any], *removed: str) -> None:
+        data = {k: v for k, v in self.config_entry.data.items() if k not in removed}
+        self.hass.config_entries.async_update_entry(self.config_entry, data={**data, **changes})
 
     @callback
     def _handle_push(self, on: bool) -> None:
         if self.data is not None and (on != self.data.on or not self.last_update_success):
             self._publish(on)
+
+    @callback
+    def _handle_unverified_push(self) -> None:
+        """Ask the plug itself, as the report may come from another device."""
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_request_refresh(), f"{DOMAIN} verify"
+        )
 
     @property
     def push_issue_id(self) -> str:

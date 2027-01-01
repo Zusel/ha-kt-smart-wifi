@@ -46,7 +46,11 @@ async def async_port_free() -> bool:
 class PushCallbacks:
     """What to call for a plug."""
 
+    host: Callable[[], str]
+    # In a container without the host network, Docker may hide the address of the plug.
+    address_rewritten: bool
     state: Callable[[bool], None]
+    unverified_state: Callable[[], None]
     connected: Callable[[bool], None]
 
 
@@ -91,6 +95,7 @@ class PushServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         local_ip = writer.get_extra_info("sockname")[0]
+        peer = writer.get_extra_info("peername")[0]
         mac: str | None = None
         try:
             while True:
@@ -101,6 +106,11 @@ class PushServer:
                 callbacks = self._callbacks.get(header.mac)
                 if callbacks is None or mac not in (None, header.mac):
                     _LOGGER.debug("Closing the connection of an unknown device")
+                    return
+                # The MAC address is no secret, so the sender must also have the plug's address.
+                verified = peer == callbacks.host()
+                if not verified and not callbacks.address_rewritten:
+                    _LOGGER.debug("Closing a connection from %s, which is not the plug", peer)
                     return
                 report = parse_report(payload, APP_KEY)
                 if mac is None and report.command != REPORT_WORK_SERVER:
@@ -114,7 +124,10 @@ class PushServer:
                 writer.write(build_report_answer(raw, report, data, APP_KEY))
                 await writer.drain()
                 if report.command == REPORT_STATE and report.data:
-                    callbacks.state(report.data[0] == 1)
+                    if verified:
+                        callbacks.state(report.data[0] == 1)
+                    else:
+                        callbacks.unverified_state()
         except (OSError, asyncio.IncompleteReadError, ProtocolError) as err:
             # TimeoutError is an OSError.
             _LOGGER.debug("Connection of a plug ended: %s", err)
